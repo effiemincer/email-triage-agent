@@ -1,55 +1,16 @@
-# CLAUDE.md
+# AI Email Triage Agent
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+A Python tool that reads unread mail from Gmail or Outlook, sorts it with fixed rules and Claude, and sends one HTML digest through Resend. A small showcase project, and the repo is **public**: no real mail, addresses or keys in it.
 
-## Project Overview
+It runs only by hand: `python main.py`, or the GitHub Actions workflow "Email Triage Agent". The daily schedule was removed in March 2026, although `README.md` still describes it.
 
-AI Email Triage Agent — a scheduled Python tool that reads unread emails from Gmail or Outlook each morning, triages them via hardcoded rules + Claude API, and sends an HTML digest email via Resend. Read-only inbox access; no write actions. Runs daily via GitHub Actions cron.
+## Must stay true
+- The inbox is read-only. Nothing is sent from it, moved or marked as read, so the next run sees the same unread mail.
+- Nothing is stored. Mail stays in memory, and the only file is `digest.html`, written when there is no `RESEND_API_KEY`.
+- If reading, composing or sending fails, the run stops and no digest goes out.
+- Rules run before Claude, to save calls. At most 50 mails, 500 words of each.
 
-## Commands
-
-```bash
-pip install -r requirements.txt   # Install dependencies
-python main.py                    # Run the agent locally (requires .env)
-```
-
-No test framework is specified yet. No linter/formatter is configured yet.
-
-## Architecture
-
-The pipeline runs as a single all-or-nothing pass: fetch → triage → compose → send.
-
-**Entry point:** `main.py` orchestrates the full run.
-
-**Pipeline stages:**
-
-1. **Email Connectors** (`connectors/gmail.py`, `connectors/outlook.py`) — Fetch unread emails (max 50) from the configured provider. Gmail uses OAuth 2.0 delegated access; Outlook uses client credentials flow via Microsoft Graph. Thread grouping happens here (single digest row per conversation, using most recent message).
-
-2. **Triage Engine** (`triage/rules.py`, `triage/ai.py`) — Two sequential stages. Stage 1 applies hardcoded rules (newsletter detection, noreply senders, spam signals, invoice/billing keywords, urgency flags). Stage 2 sends unmatched emails to Claude API (`claude-sonnet-4-6`) requesting JSON with `summary`, `action`, and `reason` fields.
-
-3. **Digest Composer** (`digest/composer.py`) — Builds HTML email with action-sorted rows, colour-coded badges (Reply=blue, Archive=grey, Delete=red, Spam=orange), and deep links to original emails.
-
-4. **Digest Sender** (`digest/sender.py`) — Delivers via Resend API.
-
-## Key Design Decisions
-
-- **No persistent state.** Email content lives in memory only for the run duration. Unread status comes from the provider's own flag — no separate tracking.
-- **Rules before AI.** Hardcoded rules run first to reduce Claude API calls and cost.
-- **Body truncation.** Email bodies are truncated to 500 words. HTML-only emails are stripped to plain text via BeautifulSoup before truncation.
-- **All-or-nothing error handling.** Any step failure aborts the entire run; no partial digest is sent. Next run picks up the same unread emails since the inbox is never modified.
-- **Zero digest.** If no unread emails, a congratulatory message is sent instead of an empty table.
-
-## Tech Stack
-
-- Python 3.11+
-- `google-api-python-client` + `google-auth-oauthlib` (Gmail)
-- `msgraph-sdk-python` (Outlook)
-- `anthropic` (Claude API)
-- `resend` (digest delivery)
-- `beautifulsoup4` (HTML stripping)
-- `python-dotenv` (local env loading)
-- GitHub Actions for scheduling (`0 7 * * 1-5`)
-
-## Environment Variables
-
-Set in `.env` locally or GitHub Actions Secrets in CI. See `.env.example` for the full list. Key vars: `EMAIL_PROVIDER` (gmail|outlook), `ANTHROPIC_API_KEY`, `RESEND_API_KEY`, `DIGEST_RECIPIENT_EMAIL`, `DIGEST_SENDER_EMAIL`, plus provider-specific OAuth/credentials vars.
+## Gotchas
+- There is no `.env.example`. The variables are in `config.py` and in the README's table.
+- Without `ANTHROPIC_API_KEY`, or when one Claude answer fails, every mail that no rule matched gets the action "Archive" with "Not triaged (AI unavailable)", and the digest still goes out.
+- There are no tests.
